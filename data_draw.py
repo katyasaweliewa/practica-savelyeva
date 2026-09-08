@@ -14,21 +14,24 @@ class DrawApp:
         
         self.df = datatest.df
         
-        self.numeric_cols = ['age', 'ejection_fraction_1', 'creatinine phosphokinase', 'ejection_fraction_2']
+        self.numeric_cols = ['age', 'ejection_fraction_1', 
+                             'creatinine phosphokinase', 'ejection_fraction_2']
         self.categorical_cols = ['anaemia', 'diabetes', 'high bp']
         self.all_cols = self.numeric_cols + self.categorical_cols
         
-        self.marker_style = '^'
+        self.marker_style = 'o'
         self.default_line_width = 6
-        self.default_color = "#918716"
+        self.default_color = "#10575B"
         
         self.current_cmap = 'GnBu'
         self.drawing_mode = False
         self.current_color = self.default_color
         self.current_width = self.default_line_width
-        self.last_x = None
-        self.last_y = None
-        self.lines = []
+        
+        # Для рисования кривой - накопление точек
+        self.points = []
+        self.lines = []  # ← СПИСОК ДЛЯ ХРАНЕНИЯ ЛИНИЙ (ОБЪЕКТОВ matplotlib)
+        self.current_line = None  # ← ТЕКУЩАЯ РИСУЕМАЯ ЛИНИЯ
         
         self.color_schemes = ['viridis', 'plasma', 'inferno', 'magma', 'cividis',
                               'Greys', 'Purples', 'Blues', 'Greens', 'Oranges',
@@ -40,15 +43,19 @@ class DrawApp:
         self.create_widgets()
         self.update_plot()
         
+        # ПРАВИЛЬНАЯ ПРИВЯЗКА КЛАВИШ
         self.root.bind('<Control-z>', self.undo_last_line)
         self.root.bind('<Control-Z>', self.undo_last_line)
+        
+        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+    
+    def on_closing(self):
+        self.root.destroy()
+        self.root.quit()
     
     def create_widgets(self):
-        # Левая панель
         left_frame = tk.Frame(self.root, width=220)
         left_frame.pack(side=tk.LEFT, fill=tk.Y, padx=10, pady=10)
-        
-        # Сохраняем left_frame в self для доступа из других методов
         self.left_frame = left_frame
         
         tk.Label(left_frame, text="Ось X:").pack(anchor=tk.W)
@@ -59,7 +66,7 @@ class DrawApp:
         
         tk.Label(left_frame, text="").pack(pady=(10,0))
         tk.Label(left_frame, text="Ось Y:").pack(anchor=tk.W)
-        self.y_var = tk.StringVar(value=self.all_cols[1])
+        self.y_var = tk.StringVar(value=self.all_cols[1] if len(self.all_cols) > 1 else self.all_cols[0])
         for col in self.all_cols:
             tk.Radiobutton(left_frame, text=col, variable=self.y_var, 
                           value=col, command=self.on_col_change).pack(anchor=tk.W)
@@ -86,7 +93,6 @@ class DrawApp:
                                     width=3, command=self.choose_color)
         self.color_btn.pack(side=tk.RIGHT)
         
-        # Сохраняем ссылку на метку толщины для обновления
         self.thickness_label = tk.Label(left_frame, text=f"Толщина: {self.current_width}")
         self.thickness_label.pack(anchor=tk.W)
         
@@ -95,7 +101,6 @@ class DrawApp:
         self.width_slider.set(self.current_width)
         self.width_slider.pack(fill=tk.X)
         
-        # Нижняя панель
         bottom_frame = tk.Frame(self.root)
         bottom_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=10)
         
@@ -126,6 +131,7 @@ class DrawApp:
         else:
             self.draw_btn.config(relief=tk.RAISED, text="✏️ Режим рисования")
             self.root.config(cursor="")
+            self.points = []
     
     def choose_color(self):
         color = colorchooser.askcolor(initialcolor=self.current_color)[1]
@@ -138,8 +144,17 @@ class DrawApp:
         self.thickness_label.config(text=f"Толщина: {self.current_width}")
     
     def update_plot(self):
+        # Закрываем старые фигуры
+        plt.close('all')
+        
+        # Очищаем холст
         for widget in self.canvas_frame.winfo_children():
             widget.destroy()
+        
+        # ОЧИЩАЕМ СПИСОК ЛИНИЙ ПРИ ПЕРЕСТРОЕНИИ ГРАФИКА
+        self.lines = []
+        self.current_line = None
+        self.points = []
         
         x_col = self.x_var.get()
         y_col = self.y_var.get()
@@ -152,8 +167,10 @@ class DrawApp:
         
         if x_is_num and y_is_num:
             if x_col == y_col:
+                cmap = plt.colormaps.get_cmap(cmap_name)
+                color = cmap(0.5)
                 ax.hist(self.df[x_col].dropna(), bins=10, edgecolor='black',
-                       color=plt.colormaps.get_cmap(cmap_name)(0.5))
+                       color=color)
                 ax.set_xlabel(x_col)
                 ax.set_ylabel('Частота')
                 ax.set_title(f'Гистограмма: {x_col}')
@@ -164,26 +181,34 @@ class DrawApp:
                 ax.set_xlabel(x_col)
                 ax.set_ylabel(y_col)
                 ax.set_title(f'Точечная диаграмма: {x_col} vs {y_col}')
+        
         elif not x_is_num and not y_is_num and x_col == y_col:
             counts = self.df[x_col].value_counts()
             labels = {0: 'нет', 1: 'да'}
+            cmap = plt.colormaps.get_cmap(cmap_name)
+            colors = [cmap(i/len(counts)) for i in range(len(counts))]
             ax.pie(counts, labels=[labels.get(v, v) for v in counts.index], autopct='%1.1f%%',
-                  colors=plt.colormaps.get_cmap(cmap_name)(range(len(counts))))
+                  colors=colors)
             ax.set_title(f'Круговая диаграмма: {x_col}')
+        
         elif not x_is_num:
             counts = self.df[x_col].value_counts().sort_index()
             labels = {0: 'нет', 1: 'да'}
+            cmap = plt.colormaps.get_cmap(cmap_name)
+            colors = [cmap(i/len(counts)) for i in range(len(counts))]
             ax.bar([labels.get(v, v) for v in counts.index], counts.values,
-                  color=plt.colormaps.get_cmap(cmap_name)(range(len(counts))))
+                  color=colors)
             ax.set_xlabel(x_col)
             ax.set_ylabel('Количество')
             ax.set_title(f'Столбчатая диаграмма: {x_col}')
+        
         elif not y_is_num:
             categories = sorted(self.df[y_col].unique())
             labels = {0: 'нет', 1: 'да'}
             data_to_plot = [self.df[self.df[y_col] == cat][x_col].dropna() for cat in categories]
-            bp = ax.boxplot(data_to_plot, labels=[labels.get(cat, cat) for cat in categories], patch_artist=True)
-            colors = plt.colormaps.get_cmap(cmap_name)(range(len(categories)))
+            bp = ax.boxplot(data_to_plot, tick_labels=[labels.get(cat, cat) for cat in categories], patch_artist=True)
+            cmap = plt.colormaps.get_cmap(cmap_name)
+            colors = [cmap(i/len(categories)) for i in range(len(categories))]
             for patch, color in zip(bp['boxes'], colors):
                 patch.set_facecolor(color)
             ax.set_xlabel(y_col)
@@ -204,7 +229,6 @@ class DrawApp:
         canvas.mpl_connect('motion_notify_event', self.on_motion)
         
         self.canvas = canvas
-        self.current_line = None
     
     def on_press(self, event):
         if not self.drawing_mode:
@@ -212,8 +236,10 @@ class DrawApp:
         if event.inaxes != self.current_ax:
             return
         if event.button == 1:
-            self.last_x = event.xdata
-            self.last_y = event.ydata
+            self.points = []
+            x, y = event.xdata, event.ydata
+            if x is not None and y is not None:
+                self.points.append((x, y))
             self.current_line = None
         elif event.button == 3:
             if self.drawing_mode:
@@ -224,42 +250,55 @@ class DrawApp:
             return
         if event.inaxes != self.current_ax:
             return
-        if self.last_x is None or self.last_y is None:
+        if not self.points:
             return
         
         x, y = event.xdata, event.ydata
         if x is None or y is None:
             return
         
-        if self.current_line is None:
-            self.current_line, = self.current_ax.plot([self.last_x, x], [self.last_y, y],
-                                                       color=self.current_color, 
-                                                       linewidth=self.current_width)
-            self.canvas.draw()
-        else:
-            self.current_line.set_data([self.last_x, x], [self.last_y, y])
+        self.points.append((x, y))
+        
+        if len(self.points) >= 2:
+            xs = [p[0] for p in self.points]
+            ys = [p[1] for p in self.points]
+            
+            if self.current_line is None:
+                self.current_line, = self.current_ax.plot(xs, ys, 
+                                                           color=self.current_color,
+                                                           linewidth=self.current_width)
+            else:
+                self.current_line.set_data(xs, ys)
             self.canvas.draw()
     
     def on_release(self, event):
         if not self.drawing_mode:
             return
-        if self.last_x is not None and self.current_line is not None:
+        # ✅ СОХРАНЯЕМ ЛИНИЮ, ЕСЛИ ОНА БЫЛА НАРИСОВАНА
+        if len(self.points) >= 2 and self.current_line is not None:
             self.lines.append(self.current_line)
-        self.last_x = None
-        self.last_y = None
-        self.current_line = None
+            self.current_line = None
+        self.points = []
     
+    # ✅ ИСПРАВЛЕННЫЙ МЕТОД ОТМЕНЫ
     def undo_last_line(self, event=None):
+        """Отмена последней нарисованной линии по Ctrl+Z"""
         if self.lines:
+            # Извлекаем последнюю линию из списка
             line = self.lines.pop()
+            # Удаляем её с графика
             line.remove()
+            # Перерисовываем холст
             self.canvas.draw()
+            print(f"✓ Линия отменена. Осталось линий: {len(self.lines)}")
+        else:
+            print("⚠️ Нет линий для отмены")
     
     def save_plot(self):
         now = datetime.now()
         filename = f"graph{now.hour:02d}_{now.minute:02d}_{now.second:02d}.png"
         self.current_fig.savefig(filename, dpi=150)
-        print(f"График сохранён как {filename}")
+        print(f"✅ График сохранён как {filename}")
 
 if __name__ == "__main__":
     root = tk.Tk()

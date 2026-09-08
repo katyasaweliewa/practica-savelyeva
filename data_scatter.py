@@ -12,12 +12,22 @@ class ScatterPlotApp:
         self.root.geometry("800x600")
         
         self.df = datatest.df
+        self.numeric_columns = ['age', 'ejection_fraction_1', 
+                                'creatinine phosphokinase', 'ejection_fraction_2']
         
-        self.numeric_columns = ['age', 'ejection_fraction_1', 'creatinine phosphokinase', 'ejection_fraction_2']
-        self.marker_style = '^'  # для ID 70168791
+        # ИНДИВИДУАЛЬНЫЙ ПАРАМЕТР: для суммы 3 - КРУГ
+        self.marker_style = 'o'  # ← ИСПРАВЛЕНО: был '^', стал 'o'
         
         self.create_widgets()
         self.update_plot()
+        
+        # Обработчик закрытия окна
+        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+    
+    def on_closing(self):
+        """Корректное закрытие окна"""
+        self.root.destroy()
+        self.root.quit()
     
     def create_widgets(self):
         left_frame = tk.Frame(self.root, width=150)
